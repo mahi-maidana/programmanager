@@ -4,14 +4,40 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 
 let redis = null;
+function creds() {
+  // Vercel Marketplace ("Upstash for Redis" via the Storage tab) injects KV_*;
+  // connecting from Upstash's dashboard injects UPSTASH_*. Accept both.
+  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
+  return { url, token };
+}
 function getRedis() {
   if (!redis) {
-    const url = process.env.UPSTASH_REDIS_REST_URL;
-    const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-    if (!url || !token) throw new Error("Storage not configured: missing UPSTASH_REDIS_REST_* env vars");
+    const { url, token } = creds();
+    if (!url || !token) throw new Error("Storage not configured: set UPSTASH_REDIS_REST_URL/TOKEN or KV_REST_API_URL/TOKEN");
     redis = new Redis({ url, token });
   }
   return redis;
+}
+
+/* Health check — open /api/storage in a browser to diagnose (no secrets exposed). */
+export async function GET() {
+  const { url, token } = creds();
+  const report = {
+    envVarsFound: { url: !!url, token: !!token },
+    urlSource: process.env.UPSTASH_REDIS_REST_URL ? "UPSTASH_REDIS_REST_URL" : process.env.KV_REST_API_URL ? "KV_REST_API_URL" : "none",
+    ping: "not attempted",
+  };
+  if (url && token) {
+    try {
+      const r = new Redis({ url, token });
+      await r.ping();
+      report.ping = "ok — storage reachable";
+    } catch (e) {
+      report.ping = "FAILED: " + String(e?.message || e);
+    }
+  }
+  return NextResponse.json(report);
 }
 
 const NAMESPACE = "pm:"; // frozen — never change across deploys or data continuity breaks
